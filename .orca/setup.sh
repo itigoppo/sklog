@@ -123,6 +123,55 @@ else
   fi
 fi
 
+# ---------- Claude Code のプラグイン ----------
+# 手元でスキルのプラグインを使っているときは、ワークツリーでも同じものを入れる。
+# 設定はコミットせず、main チェックアウトの .claude/settings.local.json に置いておく。
+# そこにある extraKnownMarketplaces と enabledPlugins をワークツリーの .claude/settings.local.json に
+# マージし（ほかの項目は残す）、プラグインを --scope local で入れる。
+# 失敗してもアプリの開発には影響しないので、警告だけ出して先に進む。
+step "Claude Code のプラグインをインストールします"
+PLUGIN_SETTINGS="$MAIN/.claude/settings.local.json"
+if [ ! -f "$PLUGIN_SETTINGS" ]; then
+  info "手元にプラグインの設定がないのでスキップします。"
+elif ! command -v jq >/dev/null 2>&1; then
+  warn "jq が見つからないためスキップします。"
+elif ! command -v claude >/dev/null 2>&1; then
+  warn "claude コマンドが見つからないためスキップします。"
+elif ! PLUGINS="$(jq -r '(.enabledPlugins // {}) | to_entries[] | select(.value == true) | .key' "$PLUGIN_SETTINGS" 2>/dev/null)"; then
+  warn "$PLUGIN_SETTINGS を読めなかったのでスキップします。"
+elif [ -z "$PLUGINS" ]; then
+  info "手元の設定に有効にするプラグインがないのでスキップします。"
+else
+  if [ "$MAIN" != "$ROOT" ]; then
+    mkdir -p .claude
+    LOCAL_SETTINGS=".claude/settings.local.json"
+    [ -f "$LOCAL_SETTINGS" ] || echo '{}' > "$LOCAL_SETTINGS"
+    if jq -s '.[0] * {extraKnownMarketplaces: (.[1].extraKnownMarketplaces // {}), enabledPlugins: (.[1].enabledPlugins // {})}' \
+      "$LOCAL_SETTINGS" "$PLUGIN_SETTINGS" > "$LOCAL_SETTINGS.tmp"; then
+      mv "$LOCAL_SETTINGS.tmp" "$LOCAL_SETTINGS"
+    else
+      rm -f "$LOCAL_SETTINGS.tmp"
+      warn "$LOCAL_SETTINGS にマージできませんでした。"
+    fi
+  fi
+
+  # マーケットプレイスを先に追加しないと、install がプラグインを見つけられない
+  while read -r source; do
+    [ -n "$source" ] || continue
+    claude plugin marketplace add "$source" --scope local >/dev/null 2>&1 \
+      || warn "マーケットプレイスを追加できませんでした: $source"
+  done < <(jq -r '(.extraKnownMarketplaces // {})[] | .source | .repo // .url // .path // empty' "$PLUGIN_SETTINGS")
+
+  for plugin in $PLUGINS; do
+    if claude plugin install "$plugin" --scope local >/dev/null 2>&1; then
+      info "$plugin: OK"
+    else
+      warn "$plugin をインストールできませんでした。"
+      warn "  あとで実行する場合: claude plugin install $plugin --scope local"
+    fi
+  done
+fi
+
 # ---------- フロントエンド (ホスト側) ----------
 step "フロントエンドの依存関係をインストールします (pnpm install)"
 if command -v pnpm >/dev/null 2>&1; then

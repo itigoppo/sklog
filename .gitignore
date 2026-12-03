@@ -186,3 +186,6 @@ fabric.properties
 
 # 作業用の一時ファイル (スクショなど)
 /tmp/
+
+# Claude Code の手元の設定（プラグインなど。.orca/setup.sh がワークツリーにもマージする）
+/.claude/settings.local.json
